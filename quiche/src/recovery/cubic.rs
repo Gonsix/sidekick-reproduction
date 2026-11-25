@@ -159,12 +159,14 @@ fn on_init(_r: &mut Recovery) {}
 
 fn reset(r: &mut Recovery) {
     r.cubic_state = State::default();
+    r.sidekick_near_recovery_end = None;
 }
 
 fn collapse_cwnd(r: &mut Recovery) {
     let cubic = &mut r.cubic_state;
 
     r.congestion_recovery_start_time = None;
+    r.sidekick_near_recovery_end = None;
 
     cubic.w_max = r.congestion_window as f64;
 
@@ -217,7 +219,11 @@ fn on_packets_acked(
 fn on_packet_acked(
     r: &mut Recovery, packet: &Acked, epoch: packet::Epoch, now: Instant,
 ) {
-    let in_congestion_recovery = r.in_congestion_recovery(packet.time_sent);
+    let in_congestion_recovery = if let Some(end) = r.sidekick_near_recovery_end {
+        now < end
+    } else {
+        r.in_congestion_recovery(packet.time_sent)
+    };
 
     r.bytes_in_flight = r.bytes_in_flight.saturating_sub(packet.size);
 
@@ -242,7 +248,7 @@ fn on_packet_acked(
     // When the recovery episode ends with recovering
     // a few packets (less than cwnd / mss * ROLLBACK_THRESHOLD_PERCENT(%)), it's
     // considered as spurious and restore to the previous state.
-    if r.congestion_recovery_start_time.is_some() {
+    if r.cubic_rollback && r.congestion_recovery_start_time.is_some() {
         let new_lost = r.lost_count - r.cubic_state.prior.lost_count;
         let rollback_threshold = (r.congestion_window / r.max_datagram_size)
             * ROLLBACK_THRESHOLD_PERCENT
@@ -253,6 +259,7 @@ fn on_packet_acked(
             let did_rollback = rollback(r);
 
             if did_rollback {
+                r.audit_heuristic_rollbacks += 1;
                 return;
             }
         }
@@ -371,6 +378,11 @@ fn congestion_event(
             .unwrap_or((BETA_CUBIC, C));
         r.cubic_state.sidekick_c = Some(c);
         r.congestion_recovery_start_time = Some(now);
+        r.sidekick_near_recovery_end = if r.sidekick_ratio.is_some() {
+            Some(now + r.sidekick_last_near_rtt.unwrap_or(Duration::from_millis(2)))
+        } else {
+            None
+        };
 
         // Fast convergence
         if (r.congestion_window as f64) < r.cubic_state.w_max {
@@ -396,7 +408,7 @@ fn congestion_event(
         r.cubic_state.cwnd_inc = (r.cubic_state.cwnd_inc as f64 * beta) as usize;
 
         r.cubic_state.w_est = r.congestion_window as f64;
-        r.cubic_state.alpha_aimd = ALPHA_AIMD;
+        r.cubic_state.alpha_aimd = 3.0 * (1.0 - beta) / (1.0 + beta);
 
         if r.hystart.in_css(epoch) {
             r.hystart.congestion_event();

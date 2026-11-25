@@ -709,6 +709,7 @@ pub struct Config {
     cc_algorithm: CongestionControlAlgorithm,
 
     hystart: bool,
+    cubic_rollback: bool,
 
     pacing: bool,
     max_pacing_rate: Option<u64>,
@@ -769,6 +770,7 @@ impl Config {
             grease: true,
             cc_algorithm: CongestionControlAlgorithm::CUBIC,
             hystart: true,
+            cubic_rollback: true,
             pacing: true,
             max_pacing_rate: None,
 
@@ -1140,6 +1142,11 @@ impl Config {
     /// The default value is `true`.
     pub fn enable_hystart(&mut self, v: bool) {
         self.hystart = v;
+    }
+
+    /// Configures whether CUBIC small-loss rollback is enabled.
+    pub fn enable_cubic_rollback(&mut self, v: bool) {
+        self.cubic_rollback = v;
     }
 
     /// Configures whether to enable pacing.
@@ -1729,6 +1736,20 @@ impl Connection {
             .iter()
             .map(|(_, p)| p.recovery.sidekick_retransmissions())
             .sum()
+    }
+    /// Count successful restorations by CUBIC's small-loss heuristic.
+    pub fn audit_cubic_rollbacks(&self) -> u64 {
+        self.paths
+            .iter()
+            .map(|(_, p)| p.recovery.audit_heuristic_rollbacks)
+            .sum()
+    }
+    /// Estimated near-segment RTT from Robin feedback, if available.
+    pub fn sidekick_near_rtt(&self) -> Option<time::Duration> {
+        self.paths
+            .iter()
+            .filter_map(|(_, p)| p.recovery.sidekick_near_rtt())
+            .next()
     }
     /// Experimental receiver ACK cadence. Initial and Handshake ACKs are immediate.
     /// Both peers must explicitly configure a matching max_ack_delay.

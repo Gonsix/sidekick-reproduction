@@ -27,6 +27,7 @@ fn run() -> Result<()> {
     config.set_application_protos(quiche::h3::APPLICATION_PROTOCOL)?;
     config.set_cc_algorithm(quiche::CongestionControlAlgorithm::CUBIC);
     config.enable_hystart(false);
+    config.enable_cubic_rollback(a.on("cubic-rollback", true));
     config.set_max_idle_timeout(timeout.as_millis() as u64);
     config.set_max_recv_udp_payload_size(1350);
     config.set_max_send_udp_payload_size(1350);
@@ -304,12 +305,16 @@ fn run() -> Result<()> {
             loop {
                 match c.send(&mut output) {
                     Ok((n, info)) => {
-                        if info.at > Instant::now() {
+                        let slept = info.at > Instant::now();
+                        if slept {
                             std::thread::sleep(
                                 info.at.saturating_duration_since(Instant::now()),
                             );
                         }
                         socket.send_to(&output[..n], info.to)?;
+                        if slept {
+                            break;
+                        }
                     },
                     Err(quiche::Error::Done) => break,
                     Err(e) => return Err(format!("QUIC send {:?}", e).into()),
@@ -330,6 +335,9 @@ fn run() -> Result<()> {
                     "bytes":if server{received}else{sent},"verified":verified,"sha256":result_digest,
                     "seconds":elapsed,"transfer_seconds":request_start.map(|t|t.elapsed().as_secs_f64()),
                     "goodput_mbps":amount as f64*8.0/elapsed/1e6,"ack_packets":c.ack_packets_sent(),
+                    "audit_heuristic_rollbacks":c.audit_cubic_rollbacks(),
+                    "near_rtt_ms":c.sidekick_near_rtt().map(|d|d.as_secs_f64()*1000.0),
+                    "min_rtt_ms":c.path_stats().next().and_then(|p|p.min_rtt).map(|d|d.as_secs_f64()*1000.0),
                     "lost_packets":c.stats().lost,"early_retransmissions":c.sidekick_retransmissions(),"sidekick":stats(c)}),
                 );
                 return Ok(());

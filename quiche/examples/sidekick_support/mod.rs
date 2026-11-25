@@ -35,6 +35,7 @@ impl Args {
             "pacubic",
             "ack-reduction",
             "ack-delay-ms",
+            "cubic-rollback",
             "threshold",
             "quack-ms",
             "quack-packets",
@@ -115,6 +116,8 @@ pub struct Feedback {
     pub interval: u32,
     heartbeat: Instant,
     pub resets: u32,
+    acked_generation: Option<u32>,
+    last_reset: Option<Instant>,
 }
 impl Feedback {
     pub fn new(a: &Args) -> Result<Option<Self>> {
@@ -132,6 +135,8 @@ impl Feedback {
             interval: a.num("quack-ms", 30).try_into()?,
             heartbeat: Instant::now(),
             resets: 0,
+            acked_generation: None,
+            last_reset: None,
         };
         f.socket
             .set_read_timeout(Some(Duration::from_millis(100)))?;
@@ -145,6 +150,7 @@ impl Feedback {
                     && b[4..20] == f.token
                     && u32::from_be_bytes(b[20..24].try_into().unwrap()) == 0
                 {
+                    f.acked_generation = Some(0);
                     break;
                 }
             }
@@ -184,26 +190,47 @@ impl Feedback {
         let mut b = [0; 4096];
         loop {
             match self.socket.recv(&mut b) {
-                Ok(n) => match conn.sidekick_feedback(&b[..n]) {
-                    Ok(_) => {
-                        self.renew()?;
-                    },
-                    Err(sidekick::Error::Overflow)
-                    | Err(sidekick::Error::Decode)
-                    | Err(sidekick::Error::Ambiguous)
-                        if self.resets < 3 =>
-                    {
-                        self.generation = conn.reset_sidekick().unwrap();
-                        self.resets += 1;
-                        self.configure()?;
-                    },
-                    Err(_) => {},
+                Ok(n) => {
+                    if n == 24 && &b[..4] == b"SKA1" && b[4..20] == self.token {
+                        let gen = u32::from_be_bytes(b[20..24].try_into().unwrap());
+                        if gen == self.generation {
+                            self.acked_generation = Some(gen);
+                        }
+                        continue;
+                    }
+                    match conn.sidekick_feedback(&b[..n]) {
+                        Ok(_) => {
+                            self.acked_generation = Some(self.generation);
+                            self.renew()?;
+                        },
+                        Err(sidekick::Error::Overflow)
+                        | Err(sidekick::Error::Decode)
+                        | Err(sidekick::Error::Ambiguous)
+                            if self.acked_generation == Some(self.generation)
+                                && self.last_reset.map_or(true, |t| {
+                                    t.elapsed() >= Duration::from_millis(15)
+                                }) =>
+                        {
+                            self.generation = conn.reset_sidekick().unwrap();
+                            self.resets += 1;
+                            self.last_reset = Some(Instant::now());
+                            self.configure()?;
+                        },
+                        Err(_) => {},
+                    }
                 },
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e.into()),
             }
         }
-        if self.heartbeat.elapsed() > Duration::from_millis(100) {
+        if self.acked_generation != Some(self.generation) {
+            if self.heartbeat.elapsed() >= Duration::from_millis(20) {
+                self.generation = conn.reset_sidekick().unwrap();
+                self.resets += 1;
+                self.last_reset = Some(Instant::now());
+                self.configure()?;
+            }
+        } else if self.heartbeat.elapsed() > Duration::from_millis(100) {
             self.renew()?;
         }
         Ok(())

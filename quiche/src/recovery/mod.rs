@@ -82,6 +82,10 @@ pub struct Recovery {
     sidekick_estimated_ratio: Option<f64>,
     sidekick_near: std::collections::HashSet<u64>,
     sidekick_credited: std::collections::HashSet<u64>,
+    pub(crate) sidekick_near_recovery_end: Option<Instant>,
+    pub(crate) sidekick_last_near_rtt: Option<Duration>,
+    cubic_rollback: bool,
+    pub(crate) audit_heuristic_rollbacks: u64,
 
     loss_detection_timer: Option<Instant>,
 
@@ -181,6 +185,7 @@ pub struct RecoveryConfig {
     pub max_ack_delay: Duration,
     cc_ops: &'static CongestionControlOps,
     hystart: bool,
+    cubic_rollback: bool,
     pacing: bool,
     max_pacing_rate: Option<u64>,
 }
@@ -192,6 +197,7 @@ impl RecoveryConfig {
             max_ack_delay: Duration::ZERO,
             cc_ops: config.cc_algorithm.into(),
             hystart: config.hystart,
+            cubic_rollback: config.cubic_rollback,
             pacing: config.pacing,
             max_pacing_rate: config.max_pacing_rate,
         }
@@ -251,6 +257,10 @@ impl Recovery {
             sidekick_estimated_ratio: None,
             sidekick_near: std::collections::HashSet::new(),
             sidekick_credited: std::collections::HashSet::new(),
+            sidekick_near_recovery_end: None,
+            sidekick_last_near_rtt: None,
+            cubic_rollback: recovery_config.cubic_rollback,
+            audit_heuristic_rollbacks: 0,
 
             pkt_thresh: INITIAL_PACKET_THRESHOLD,
 
@@ -435,6 +445,8 @@ impl Recovery {
         self.sidekick_near.clear();
         self.sidekick_ratio = None;
         self.sidekick_estimated_ratio = None;
+        self.sidekick_near_recovery_end = None;
+        self.sidekick_last_near_rtt = None;
         self.cubic_state
             .clear_sidekick(self.congestion_window, self.max_datagram_size);
         // Outstanding proxy credits settle on end-to-end ACKs. Keeping this
@@ -444,14 +456,22 @@ impl Recovery {
         self.sidekick_early_packets
     }
 
+    pub(crate) fn sidekick_near_rtt(&self) -> Option<Duration> {
+        self.sidekick_last_near_rtt
+    }
+
     pub(crate) fn sidekick_on_feedback(
         &mut self, report: &crate::sidekick::Report,
         options: &crate::sidekick::Options, now: Instant,
     ) {
         let epoch = packet::Epoch::Application;
+        if let Some(d) = report.near_rtt {
+            self.sidekick_last_near_rtt = Some(d);
+        }
+        let e2e_rtt = self.min_rtt().unwrap_or_else(|| self.rtt());
         self.sidekick_estimated_ratio = if options.pacubic {
             report.near_rtt.map(|d| {
-                (d.as_secs_f64() / self.rtt().as_secs_f64()).clamp(0.01, 1.0)
+                (d.as_secs_f64() / e2e_rtt.as_secs_f64()).clamp(0.01, 1.0)
             })
         } else {
             None
@@ -2449,5 +2469,141 @@ mod independent_sidekick_tests {
         );
         assert_eq!(r.cwnd(), (prior as f64 * beta) as usize);
         assert!(r.sidekick_ratio.is_none());
+    }
+    #[test]
+    fn sidekick_pacubic_grows_after_near_rtt_without_starvation() {
+        let mut cfg = crate::Config::new(crate::PROTOCOL_VERSION).unwrap();
+        cfg.set_cc_algorithm(CongestionControlAlgorithm::CUBIC);
+        cfg.enable_hystart(false);
+        cfg.enable_cubic_rollback(false);
+        let mut r = Recovery::new(&cfg);
+        let t0 = Instant::now();
+        let e2e_rtt = Duration::from_millis(52);
+        let near = Duration::from_millis(2);
+        r.update_rtt(e2e_rtt, Duration::ZERO, t0);
+        // Send enough packets to exit slow start into congestion avoidance.
+        for pn in 1..=20u64 {
+            let p = Sent {
+                pkt_num: pn,
+                frames: smallvec::smallvec![],
+                time_sent: t0,
+                time_acked: None,
+                time_lost: None,
+                size: r.max_datagram_size,
+                ack_eliciting: true,
+                in_flight: true,
+                delivered: 0,
+                delivered_time: t0,
+                first_sent_time: t0,
+                is_app_limited: false,
+                has_data: true,
+            };
+            r.on_packet_sent(p, packet::Epoch::Application, hs(), t0, "test");
+        }
+        // Trigger a near-path loss on pkt 1 via Sidekick.
+        let mut opts = options();
+        opts.early_retransmit = true;
+        opts.pacubic = true;
+        r.sidekick_on_feedback(
+            &Report { lost: vec![1], near_rtt: Some(near), ..Default::default() },
+            &opts,
+            t0 + near,
+        );
+        let cwnd_after_loss = r.cwnd();
+        assert!(r.sidekick_near_recovery_end.is_some());
+        // After near_rtt has elapsed, E2E ACKs for packets sent at t0 should
+        // advance cwnd rather than being suppressed for the full 52ms E2E RTT.
+        let t_ack = t0 + e2e_rtt;
+        let mut acks = vec![];
+        for pn in 2..=20u64 {
+            acks.push(Acked {
+                pkt_num: pn,
+                time_sent: t0,
+                size: r.max_datagram_size,
+                rtt: e2e_rtt,
+                delivered: 0,
+                delivered_time: t_ack,
+                first_sent_time: t0,
+                is_app_limited: false,
+            });
+        }
+        (r.cc_ops.on_packets_acked)(&mut r, &mut acks, packet::Epoch::Application, t_ack);
+        assert!(r.cwnd() > cwnd_after_loss);
+    }
+    #[test]
+    fn sidekick_e2e_loss_clears_near_recovery_override() {
+        let (mut r, t0) = setup();
+        let p_hold = Sent {
+            pkt_num: 99,
+            frames: smallvec::smallvec![],
+            time_sent: t0,
+            time_acked: None,
+            time_lost: None,
+            size: 1200,
+            ack_eliciting: true,
+            in_flight: true,
+            delivered: 0,
+            delivered_time: t0,
+            first_sent_time: t0,
+            is_app_limited: false,
+            has_data: true,
+        };
+        r.on_packet_sent(p_hold, packet::Epoch::Application, hs(), t0, "test");
+        let mut opts = options();
+        opts.early_retransmit = true;
+        opts.pacubic = true;
+        r.sidekick_on_feedback(
+            &Report { lost: vec![1], near_rtt: Some(Duration::from_millis(2)), ..Default::default() },
+            &opts,
+            t0 + Duration::from_millis(2),
+        );
+        assert!(r.sidekick_near_recovery_end.is_some());
+        let p2 = Sent {
+            pkt_num: 2,
+            frames: smallvec::smallvec![],
+            time_sent: t0 + Duration::from_millis(10),
+            time_acked: None,
+            time_lost: None,
+            size: 1200,
+            ack_eliciting: true,
+            in_flight: true,
+            delivered: 0,
+            delivered_time: t0 + Duration::from_millis(10),
+            first_sent_time: t0 + Duration::from_millis(10),
+            is_app_limited: false,
+            has_data: true,
+        };
+        r.on_packet_sent(p2.clone(), packet::Epoch::Application, hs(), t0 + Duration::from_millis(10), "test");
+        r.on_packets_lost(1200, &p2, packet::Epoch::Application, t0 + Duration::from_millis(62));
+        assert!(r.sidekick_near_recovery_end.is_none());
+    }
+    #[test]
+    fn cubic_rollback_disable_prevents_restoration() {
+        let mut cfg = crate::Config::new(crate::PROTOCOL_VERSION).unwrap();
+        cfg.set_cc_algorithm(CongestionControlAlgorithm::CUBIC);
+        cfg.enable_hystart(false);
+        cfg.enable_cubic_rollback(false);
+        let mut r = Recovery::new(&cfg);
+        let t0 = Instant::now();
+        r.congestion_window = 20 * r.max_datagram_size;
+        r.ssthresh = 10 * r.max_datagram_size;
+        let prior_cwnd = r.cwnd();
+        r.lost_count = 1;
+        r.congestion_event(r.max_datagram_size, t0, packet::Epoch::Application, t0 + Duration::from_millis(10));
+        let reduced = r.cwnd();
+        assert!(reduced < prior_cwnd);
+        let mut acks = vec![Acked {
+            pkt_num: 99,
+            time_sent: t0 + Duration::from_millis(20),
+            size: r.max_datagram_size,
+            rtt: Duration::from_millis(20),
+            delivered: 0,
+            delivered_time: t0 + Duration::from_millis(40),
+            first_sent_time: t0 + Duration::from_millis(20),
+            is_app_limited: false,
+        }];
+        (r.cc_ops.on_packets_acked)(&mut r, &mut acks, packet::Epoch::Application, t0 + Duration::from_millis(40));
+        assert_eq!(r.audit_heuristic_rollbacks, 0);
+        assert!(r.cwnd() < prior_cwnd);
     }
 }
