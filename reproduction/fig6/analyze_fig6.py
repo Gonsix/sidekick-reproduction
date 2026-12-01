@@ -22,12 +22,12 @@ SENS_DIR = EXP_DIR / "sensitivity_rollback"
 AUTHOR_DIR = EXP_DIR / "author_ref"
 OUT_DIR = EXP_DIR / "deliverables"
 
-PROTO_ORDER = ["tcp", "pep", "quic", "quack"]
+PROTO_ORDER = ["quic", "quack", "tcp", "pep"]
 PROTO_STYLE = {
-    "tcp": {"label": "TCP E2E", "color": "#1f77b4", "marker": "^", "ls": "-", "z": 2},
-    "pep": {"label": "TCP+PEP", "color": "#2ca02c", "marker": "s", "ls": "--", "z": 3},
-    "quic": {"label": "QUIC E2E", "color": "#ff7f0e", "marker": "o", "ls": "-", "z": 2},
-    "quack": {"label": "QUIC+Sidekick", "color": "#d62728", "marker": "D", "ls": "--", "z": 4},
+    "quic": {"label": "QUIC E2E", "color": "#ff7f0e", "marker": "P", "ls": (0, (3, 1, 1, 1)), "ms": 6.8, "z": 2},
+    "quack": {"label": "QUIC+Sidekick", "color": "#1f77b4", "marker": "X", "ls": "-", "ms": 6.8, "z": 4},
+    "tcp": {"label": "TCP E2E", "color": "#d62728", "marker": "D", "ls": (0, (5, 1)), "ms": 5.8, "z": 2},
+    "pep": {"label": "TCP+PEP", "color": "#2ca02c", "marker": "*", "ls": (0, (1, 1, 3, 1, 3, 1, 3, 1)), "ms": 8.5, "z": 3},
 }
 AUTHOR_TARGETS = {
     "pep": [x * 50 for x in range(0, 17)],
@@ -190,7 +190,7 @@ def plot_panel(ax, summary, show_bands=True, title=None):
             label=st["label"],
             color=st["color"],
             marker=st["marker"],
-            markersize=6.2,
+            markersize=st["ms"],
             linewidth=2.2,
             linestyle=st["ls"],
             capsize=3.5,
