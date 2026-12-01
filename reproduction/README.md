@@ -1,10 +1,18 @@
+# Sidekick 独立再現実装（Figure 6 & Figure 4A/4B/4C）
+
+> **Figure 6 Mininet 再現実験（主成果）**: トポロジ・`grenville` qdisc・`tcp_pep.c` 分割 PEP・全 550 本計測試行 ＋ 12 感度監査試行の結果は **[`fig6/FIG6_REPORT.md`](fig6/FIG6_REPORT.md)**（および [`fig6/`](fig6/)）に収録しています。
+
+以下は Figure 4(a)(b)(c) 単一ホスト namespace 検証スイートの説明書です。
+
+---
+
 # Sidekick 図4(a)(b)(c) の独立再現実装
 
 著者の Sidekick / quACK / Robin のソースは使用せず、論文のアルゴリズムから実装した研究用コードです。
 QUIC/TLS/HTTP/3 は Cloudflare **quiche 0.17.2** を使用し、その上流ソースに別ブランチで変更を加えています。
 
 - Ubuntu 作業場所: `/home/gonsix/sidekick-independent/quiche`
-- ブランチ: `sidekick/independent-fig4-abc`
+- ブランチ: `main`（Figure 6 統合後、元 `sidekick/fig6-reproduction` / `sidekick/independent-fig4-abc`）
 - 上流: https://github.com/cloudflare/quiche
 - 基点: `a4ac85642eca40e45cc6e0cfd916d55b81537e2c`（tag 0.17.2）
 - 論文: https://www.usenix.org/conference/nsdi24/presentation/yuan
@@ -185,13 +193,13 @@ pcapは96バイトのsnaplenなので、全アプリデータの保存ではあ�
 1. Robinの制御は既知PEPへ明示設定します。固定128ビットtoken、epoch、設定確認、
    クォータと更新・resetを実装しています。透明PEPの自動発見とセッションIDローテーションは実装していません。
 2. HTTP/3はquicheへ直接接続しています。libcurl/nginxは使用していません。
-3. qdiscはHTB + netemです。著者実験のRED設定をそのまま再現したものではありません。
+3. Figure 4 スイートの qdisc は HTB + netem です（著者実験の `grenville` qdisc `netem → htb → red limit 260000 adaptive harddrop` および透明分割 TCP PEP は [`fig6/`](fig6/) で完全再現しています）。
 4. ACK間隔は両端に事前設定する実験APIです。ACK_FREQUENCY拡張の交渉は実装していません。
 5. ACK削減条件では、全モードに同じ64 MBのQUIC flow-control上限を広告します。
    quACKで受信者の広告上限を無視する処理は行いません。輻輳窓・送信バッファ容量はquACKで進めます。
    本ランナーの転送量は最大50 MBです。小さな受信上限を強制した場合は元のflow controlに従います。
 6. IPv4・1フロー・固定経路の実験用です。1 epochは最大100,000データグラム、
-   tは1–200です。リセットは送信プログラムが最大3回試みます。
+   tは1–200です。Figure 6 向け改修（commit `53b4ace`）によりリセット回数上限は撤廃され、15 ms クールダウン＋`SKC1` 20 ms 再同期＋`--cubic-rollback on|off` 制御に対応しています。
 7. TLSは自己署名の実験用証明書を使います。メディアは試行ごとの鍵でAES-GCM暗号化します。
    この例のHTTPクライアントは証明書検証を無効にしています。
 8. TCPの実split-PEPとの公平性実験、実Wi-Fiの電力測定、論文の数値一致は、この検証とは別です。

@@ -1,30 +1,88 @@
-# Sidekick 図4A・4B・4C 独立再現実装
+# Sidekick 独立再現実装（USENIX NSDI 2024 — Figure 6 & Figure 4A/4B/4C）
 
-Cloudflare quiche 0.17.2をベースに、UDPでの早期再送、QUICでの早期再送・PACUBIC・ACK削減を実装した実験リポジトリです。
+Yuan らによる USENIX NSDI 2024 論文 **「Sidekick: In-Network Assistance for Secure End-to-End Transport Protocols」** のアルゴリズム・メカニズムを、著者の Sidekick/quACK/Robin ソースを一切流用せず **Cloudflare `quiche 0.17.2`（`a4ac856`）上に独立実装** し、Mininet 実時間エミュレーション環境で再現・検証したリポジトリです。
 
-- [実測レポート](reproduction/RESULTS.md)
-- [実行手順・機能スイッチ](reproduction/README.md)
-- [測定データ・レポートの再生成](reproduction/data/README.md)
-- 原因調査の計測コードと手順はブランチ `sidekick-causal-audit` の `reproduction/CAUSE_AUDIT.md` にあります。
+![Figure 6 Measured Goodput](reproduction/fig6/fig6_measured.png)
 
-ローカルにクローンした後、以下をリポジトリのルートから実行すると、テスト用コンテナでビルド・疎通確認できます。
+## ドキュメント・実測レポート
+
+- **[Figure 6 再現実験レポート（日本語・主成果）](reproduction/fig6/FIG6_REPORT.md)** — Mininet 実時間エミュレーション（全 550 本計測試行 ＋ 12 感度監査試行）による再現結果、論文環境との対照表、著者生データ比較、実行時間内訳、プロベナンス
+  - [比較プロット（本計測 対 著者データ）](reproduction/fig6/fig6_comparison_with_author.png) / [診断・CUBIC ロールバック感度プロット](reproduction/fig6/fig6_diagnostics.png)
+  - [実験計画](reproduction/fig6/experiment_plan.md) / [集計 CSV](reproduction/fig6/fig6_summary.csv) / [全試行 CSV](reproduction/fig6/fig6_trials.csv) / [SHA-256 マニフェスト](reproduction/fig6/manifest.json)
+- **[Figure 4A/4B/4C 独立実装レポート](reproduction/RESULTS.md)**・[機能スイッチ・手順書](reproduction/README.md)・[測定データ案内](reproduction/data/README.md)
+- 原因監査用の補助ブランチ: [`sidekick-causal-audit`](https://github.com/Gonsix/sidekick-reproduction/tree/sidekick-causal-audit)（`reproduction/CAUSE_AUDIT.md`）
+
+---
+
+## Figure 6 再現結果サマリ（10 MB 転送・各点 10 試行中央値）
+
+| 近端ロス率 (`1 ms / 100 Mbps`) | `QUIC+Sidekick` (`30ms, t=10`) | `TCP+PEP` (`tcp_pep.c`) | `TCP E2E` (`cubic`) | `QUIC E2E` (`cubic`) |
+|---:|---:|---:|---:|---:|
+| **0.0%** | 8.90 Mbit/s | 9.31 Mbit/s | 9.30 Mbit/s | 8.95 Mbit/s |
+| **1.0%** | 8.88 Mbit/s | 9.31 Mbit/s | 3.51 Mbit/s | 1.90 Mbit/s |
+| **2.0%** | 8.82 Mbit/s | 9.31 Mbit/s | 2.19 Mbit/s | 0.78 Mbit/s |
+| **4.0%** | 8.37 Mbit/s | 9.31 Mbit/s | 1.31 Mbit/s | 0.51 Mbit/s |
+| **5.0%** | 6.90 Mbit/s | 9.26 Mbit/s | 1.12 Mbit/s | 0.45 Mbit/s |
+| **6.0%** | **6.82 Mbit/s** | 6.15 Mbit/s | 0.91 Mbit/s | — |
+| **8.0%** | **4.90 Mbit/s** | 3.09 Mbit/s | 0.67 Mbit/s | — |
+
+- **近端ロス遮断（0〜5%）**: End-to-End 方式が急落する一方、`QUIC+Sidekick` は `8.90 → 6.90 Mbit/s` を維持し、4%〜5% ロス域で `QUIC E2E` 比 **15.3〜16.3 倍** を達成。
+- **高ロス域の逆転（6〜8%）**: `TCP+PEP` が 5% 超で急落する中、`QUIC+Sidekick` が 6% 以降逆転して **1.11〜1.59 倍** 上回る論文通りの傾向を再現（総計測壁時計時間: `4h 57m 39s`）。
+
+---
+
+## 独立実装と Figure 6 向け主要構成
+
+| コンポーネント | パス | 実装概要 |
+|---|---|---|
+| **Sidekick コア・PA-CUBIC** | `quiche/src/lib.rs`, `quiche/src/recovery/{mod,cubic}.rs` | quACK 処理、早期再送、`sidekick_near_recovery_end` による近端 RTT 回復分離、`r = near_rtt / e2e_min_rtt`・`alpha_aimd` 整合、`enable_cubic_rollback(bool)`（`--cubic-rollback on\|off`）及びロールバック/近端 RTT 監査 API（ユニットテスト **465/465 合格**） |
+| **HTTP/3 転送・オンパスプロキシ** | `quiche/examples/{sidekick_transfer.rs,sidekick_proxy.rs,sidekick_support/mod.rs}` | `AF_PACKET` ベース quACK（`30 ms` / 閾値 `t`）生成、15 ms クールダウン付き無制限 Robin 同期リセット＋`SKC1` 再送、`SKA1` 世代追跡、ペーシングループ応答性改善 |
+| **透明分割 TCP PEP（ベースライン）** | `reproduction/fig6/tcp_pep.c` | Linux 7.0（`nf_tables` 専用環境）における `iptables -t nat REDIRECT` + `SO_ORIGINAL_DST` による 2 セグメント TCP CUBIC 中継プロキシ（512 KB 双方向リングバッファ） |
+| **Mininet 再現ランナー・解析** | `reproduction/fig6/{verify_env,run_fig6_mininet,http1_receiver,analyze_fig6,progress_fig6}.py` | `h2(1ms/100Mbps/0–8%) ↔ r1 ↔ h1(25ms/10Mbps/0%)` トポロジ、`grenville` qdisc（`netem → htb → red limit 260000 adaptive harddrop`）、`collect_ys_median` 集計・図表生成 |
+
+---
+
+## クイックスタート（Docker / Mininet での再現実行）
+
+### 1. Figure 6 Mininet 再現実験（特権コンテナ内）
 
 ```sh
 git submodule update --init --recursive
-mkdir -p results
 docker build -t sidekick-reproduction-env reproduction
-docker run --rm --privileged \
-  -v "$PWD:/work/quiche" \
-  -w /work/quiche sidekick-reproduction-env \
-  bash -lc 'git config --global --add safe.directory /work/quiche &&
-            bash reproduction/build.sh &&
-            python3 reproduction/run.py --suite smoke --figure all --output results/smoke-01'
+docker run -d --name sidekick-independent --privileged \
+  -v "$PWD/..:/work" -w /work/quiche \
+  sidekick-reproduction-env sleep infinity
+
+# コンテナ内で Mininet / iptables / clang / gcc 等を導入し、Rust + tcp_pep をビルド
+docker exec -e SHELL=/bin/bash sidekick-independent bash -lc '
+  apt-get update && apt-get install -y --no-install-recommends mininet iptables net-tools kmod python3-numpy && \
+  git config --global --add safe.directory /work/quiche && \
+  cargo test --locked -p quiche --lib && \
+  cargo build --locked --release -p quiche --example sidekick_transfer --example sidekick_proxy --example sidekick_media && \
+  mkdir -p /work/fig6_experiment && cp -a reproduction/fig6/* /work/fig6_experiment/ && \
+  gcc -O2 -Wall -Wextra -pthread -o /work/fig6_experiment/tcp_pep /work/fig6_experiment/tcp_pep.c
+'
+
+# 1) 環境校正（ping RTT, tc qdisc, TSO/GSO, TCP+PEP 0%/2% 確認）
+docker exec -e SHELL=/bin/bash sidekick-independent python3 /work/fig6_experiment/verify_env.py
+
+# 2) 本計測（550 試行）＆ CUBIC ロールバック感度監査（12 試行）＆ 図表・CSV 再生成
+docker exec -e SHELL=/bin/bash sidekick-independent bash /work/fig6_experiment/run_all.sh
+docker exec sidekick-independent python3 /work/fig6_experiment/analyze_fig6.py
 ```
 
-元の44条件を再度実行する場合は、コンテナ内で
-`python3 reproduction/run_validation.py --output results/validation-new` を実行します。
+### 2. Figure 4A / 4B / 4C スモーク確認（単一ホスト namespace 実験）
 
-以下は上流quicheのREADMEです。
+```sh
+docker exec sidekick-independent bash -lc '
+  bash reproduction/build.sh && \
+  python3 reproduction/run.py --suite smoke --figure all --output /work/results/smoke-01
+'
+```
+
+---
+
+以下は上流 `cloudflare/quiche` の README です。
 
 ---
 
