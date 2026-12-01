@@ -1,0 +1,28 @@
+{
+  "started_utc": "2026-11-25T09:20:24Z",
+  "git_branch": "sidekick/fig6-reproduction",
+  "git_head": "53b4ace94bcc76d7df645ba63d44af28e1f0de11",
+  "git_diff_sha256": "74faf08f986f2d5d5822c94bf7deaa08bb525c1e6423a10e814c59e07ed1400c",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
+  "kernel": "Linux 20ae4e212545 7.0.0-29-generic #29-Ubuntu SMP PREEMPT_DYNAMIC Fri Jul 17 20:52:35 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux",
+  "tcp_congestion_control": "cubic",
+  "tc_version": "tc utility, iproute2-5.15.0, libbpf 0.5.0",
+  "curl_version": "curl 7.81.0 (x86_64-pc-linux-gnu) libcurl/7.81.0 OpenSSL/3.0.2 zlib/1.2.11 brotli/1.0.9 zstd/1.4.8 libidn2/2.3.2 libpsl/0.21.0 (+libidn2/2.3.2) libssh/0.9.6/openssl/zlib nghttp2/1.43.0 librtmp/2.3 OpenLDAP/2.5.20",
+  "tcp_pep_path": "/work/fig6_experiment/tcp_pep",
+  "tcp_pep_mode": "iptables_nat_redirect_so_original_dst_c_relay",
+  "payload_bytes": 10000000,
+  "payload_sha256": "daf38e11ba9da56d08def18793d57f6d76e0f1bdf7af01b0f00ef518a06cb734",
+  "binary_sha256": {
+    "sidekick_transfer": "4ac6a6d9c63d73d1ff1a0f1a860a280d003ce9d4a3a3b4c21a80c52f46adf077",
+    "sidekick_proxy": "60eef42cf73ce67162804982ecdd9f81a54b2a4d9e6edb3a4ff654698da24844",
+    "tcp_pep": "e29b402662e2f363cd563ddacf659deb92df4cbd5c7855557267d60a182c7456"
+  },
+  "cubic_rollback": "off",
+  "trials_per_point": 10,
+  "protocols": [
+    "quack",
+    "pep",
+    "quic",
+    "tcp"
+  ]
+}

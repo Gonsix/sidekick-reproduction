@@ -1,0 +1,74 @@
+{
+  "completed.json": {
+    "bytes": 120,
+    "sha256": "b9552552b874e9c60200b850f4fc3e870c1236cc69d228b3ba8951689e8c6683"
+  },
+  "environment.json": {
+    "bytes": 1576,
+    "sha256": "9e199b2205e7d3d0dfb46f305c7fb6c6e429f7790994cac44eeb0384ba576682"
+  },
+  "fig6_author_summary.csv": {
+    "bytes": 4206,
+    "sha256": "bec44576784ce9ca6c770f41984a2bff0b63bfb0ebe178695dcdd40f115158b6"
+  },
+  "fig6_comparison_with_author.pdf": {
+    "bytes": 44724,
+    "sha256": "27e23b43e44562d271a72b3f6744f20ebf40e86479bf4e668918eaafc4fbdda4"
+  },
+  "fig6_comparison_with_author.png": {
+    "bytes": 424473,
+    "sha256": "83b7ece568046ef9ef1a111e3f684a9cf248ad27a1346a275236ba99dda8d1e9"
+  },
+  "fig6_comparison_with_author.svg": {
+    "bytes": 153646,
+    "sha256": "037975d54deb9e9ce5bd08b92947f72f6ee49ddb162eb4e7fd9ab32b62fa7e30"
+  },
+  "fig6_diagnostics.pdf": {
+    "bytes": 37724,
+    "sha256": "aab2b143e1cf5cd5bf3548fa7937ed1b5d454e71751bb2b56e43c214d6591787"
+  },
+  "fig6_diagnostics.png": {
+    "bytes": 316783,
+    "sha256": "db273b3af70199c62dce67185eb61f74b26e9e78f83569d6f377944e7c31944c"
+  },
+  "fig6_diagnostics.svg": {
+    "bytes": 122608,
+    "sha256": "57df1c3eb7d78528b965a08a4c78933c955de134afa334509de1f9aee8607504"
+  },
+  "fig6_measured.pdf": {
+    "bytes": 27055,
+    "sha256": "595313429725c374bf81318f033baef22a916031d90e00ee2d5fb8b087ba2561"
+  },
+  "fig6_measured.png": {
+    "bytes": 247451,
+    "sha256": "83a3b6186ee4dcd94e4b426a8a6e416c2dbab5d5d51480d98290ec40dddb789d"
+  },
+  "fig6_measured.svg": {
+    "bytes": 86249,
+    "sha256": "8fbd8f0eea42b6497caa537f14eb67b2001a17bcf2e0d82951eeba060e81edbf"
+  },
+  "fig6_report_data.json": {
+    "bytes": 52026,
+    "sha256": "5f5bb934d4baa7223782ac87fd22da3879ac7696a0261598548aa50798d0d400"
+  },
+  "fig6_sensitivity.csv": {
+    "bytes": 373,
+    "sha256": "02d0509e5007d411792c619d59cfe774cc09f313871c42fcc3b1550acfd9af4e"
+  },
+  "fig6_summary.csv": {
+    "bytes": 6132,
+    "sha256": "244b1e5bb60fee7cebbc87dc39dd7670bcea0773d8f623ea1cf53e346f5bdd06"
+  },
+  "fig6_trials.csv": {
+    "bytes": 100603,
+    "sha256": "515f0c697951baedcde6ecb3a8b5d2d55d2fc5f8c443eea10110cdacd79dfa54"
+  },
+  "ping_calibration.json": {
+    "bytes": 3438,
+    "sha256": "15d968e4b692e7668b60bd83b284790bb30302af96a87a38149b18970f24f57b"
+  },
+  "sensitivity_completed.json": {
+    "bytes": 118,
+    "sha256": "a174c680dd37ba10efc1d4280f7874b928a6d88557d500f815b55407ac10b29d"
+  }
+}
